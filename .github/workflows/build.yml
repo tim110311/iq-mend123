@@ -26,7 +26,7 @@ jobs:
               id 'net.fabricmc.fabric-loom-remap' version '1.14-SNAPSHOT'
           }
 
-          version = '2.0.0'
+          version = '3.0.0'
           base { archivesName = 'mending-helfer-1.21.11' }
 
           dependencies {
@@ -46,9 +46,9 @@ jobs:
           {
             "schemaVersion": 1,
             "id": "mendinghelfer",
-            "version": "2.0.0",
+            "version": "3.0.0",
             "name": "Mending-Helfer",
-            "description": "Armor-HUD: zeigt, wie viele XP-Flaschen jedes Teil braucht.",
+            "description": "Armor-HUD: zeigt, wie viele XP-Flaschen auf jedes Teil sollen.",
             "environment": "client",
             "entrypoints": {
               "client": [
@@ -86,8 +86,8 @@ jobs:
           public class MendingHelfer implements ClientModInitializer {
               // Eine Flasche repariert im Schnitt 14 Haltbarkeit
               private static final int PRO_FLASCHE = 14;
-              private static final int ZIEL_NETHERITE = 400;
-              private static final int ZIEL_DIAMANT = 350;
+              // Ab 3 Stacks Flaschen zeigt die Zusatzzahl MAX
+              private static final int AB_MAX = 3 * 64;
               private static final EquipmentSlot[] SLOTS = {
                   EquipmentSlot.FEET, EquipmentSlot.LEGS, EquipmentSlot.CHEST, EquipmentSlot.HEAD
               };
@@ -111,17 +111,47 @@ jobs:
                       if (stack.is(Items.EXPERIENCE_BOTTLE)) flaschen += stack.getCount();
                   }
 
-                  int[] noetig = new int[4];
-                  int gesamt = 0;
+                  int[] haltbar = new int[4];
+                  int[] maximum = new int[4];
+                  int[] anteil = new int[4];
                   for (int i = 0; i < 4; i++) {
-                      noetig[i] = noetigeFlaschen(player.getItemBySlot(SLOTS[i]));
-                      if (noetig[i] > 0) gesamt += noetig[i];
+                      ItemStack stack = player.getItemBySlot(SLOTS[i]);
+                      if (!stack.isDamageableItem() || !hatReparatur(stack)) continue;
+                      maximum[i] = stack.getMaxDamage();
+                      haltbar[i] = maximum[i] - stack.getDamageValue();
                   }
+
+                  // Jede Flasche geht an das Teil mit der niedrigsten Haltbarkeit
+                  for (int n = 0; n < flaschen; n++) {
+                      int ziel = -1;
+                      for (int i = 0; i < 4; i++) {
+                          if (haltbar[i] >= maximum[i]) continue;
+                          if (ziel < 0 || haltbar[i] < haltbar[ziel]) ziel = i;
+                      }
+                      if (ziel < 0) break;
+                      anteil[ziel]++;
+                      haltbar[ziel] = Math.min(maximum[ziel], haltbar[ziel] + PRO_FLASCHE);
+                  }
+
+                  int summe = 0;
+                  int teile = 0;
+                  for (int i = 0; i < 4; i++) {
+                      if (maximum[i] == 0) continue;
+                      summe += haltbar[i];
+                      teile++;
+                  }
+
 
                   Font font = client.font;
                   // Links neben der Hotbar, mit Platz fuer die Nebenhand
-                  int start = Math.max(2, graphics.guiWidth() / 2 - 91 - 32 - 4 * 20);
+                  int start = Math.max(40, graphics.guiWidth() / 2 - 91 - 32 - 4 * 20);
                   int unten = graphics.guiHeight();
+
+                  // Zusatzzahl links neben der Ruestung: Durchschnitt nach dem Menden
+                  if (teile > 0) {
+                      String text = flaschen >= AB_MAX ? "MAX" : String.valueOf(summe / teile);
+                      graphics.drawString(font, text, start - 6 - font.width(text), unten - 13, 0xFF55FFFF, true);
+                  }
 
                   for (int i = 0; i < 4; i++) {
                       ItemStack stack = player.getItemBySlot(SLOTS[i]);
@@ -136,30 +166,11 @@ jobs:
                           graphics.drawCenteredString(font, String.valueOf(rest), x + 8, unten - 28, farbe);
                       }
 
-                      if (noetig[i] > 0) {
+                      if (anteil[i] > 0) {
                           graphics.renderItem(new ItemStack(Items.EXPERIENCE_BOTTLE), x, unten - 47);
-                          // Rot, wenn die Flaschen im Inventar nicht fuer alle Teile reichen
-                          int farbe = gesamt > flaschen ? 0xFFFF5555 : 0xFFFFFFFF;
-                          graphics.drawCenteredString(font, String.valueOf(noetig[i]), x + 11, unten - 38, farbe);
+                          graphics.drawCenteredString(font, String.valueOf(anteil[i]), x + 11, unten - 38, 0xFFFFFFFF);
                       }
                   }
-              }
-
-              // Flaschen bis zum Zielwert, 0 wenn nichts noetig ist
-              private static int noetigeFlaschen(ItemStack stack) {
-                  if (!stack.isDamageableItem() || !hatReparatur(stack)) return 0;
-                  int ziel;
-                  if (stack.is(Items.NETHERITE_HELMET) || stack.is(Items.NETHERITE_CHESTPLATE)
-                          || stack.is(Items.NETHERITE_LEGGINGS) || stack.is(Items.NETHERITE_BOOTS)) {
-                      ziel = ZIEL_NETHERITE;
-                  } else if (stack.is(Items.DIAMOND_HELMET) || stack.is(Items.DIAMOND_CHESTPLATE)
-                          || stack.is(Items.DIAMOND_LEGGINGS) || stack.is(Items.DIAMOND_BOOTS)) {
-                      ziel = ZIEL_DIAMANT;
-                  } else {
-                      return 0;
-                  }
-                  int fehlt = ziel - (stack.getMaxDamage() - stack.getDamageValue());
-                  return fehlt <= 0 ? 0 : (fehlt + PRO_FLASCHE - 1) / PRO_FLASCHE;
               }
 
               private static boolean hatReparatur(ItemStack stack) {
@@ -184,5 +195,6 @@ jobs:
         with:
           name: mending-helfer
           path: mod/build/libs/*.jar
+
           
     
