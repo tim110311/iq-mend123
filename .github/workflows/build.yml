@@ -25,17 +25,17 @@ jobs:
           plugins {
               id 'net.fabricmc.fabric-loom-remap' version '1.14-SNAPSHOT'
           }
- 
-          version = '4.0.0'
+
+          version = '5.0.0'
           base { archivesName = 'mending-helfer-1.21.11' }
- 
+
           dependencies {
               minecraft 'com.mojang:minecraft:1.21.11'
               mappings loom.officialMojangMappings()
               modImplementation 'net.fabricmc:fabric-loader:0.18.1'
               modImplementation 'net.fabricmc.fabric-api:fabric-api:0.141.3+1.21.11'
           }
- 
+
           tasks.withType(JavaCompile).configureEach {
               options.release = 21
               options.encoding = 'UTF-8'
@@ -46,7 +46,7 @@ jobs:
           {
             "schemaVersion": 1,
             "id": "mendinghelfer",
-            "version": "4.0.0",
+            "version": "5.0.0",
             "name": "Mending-Helfer",
             "description": "Armor-HUD: zeigt, wie viele XP-Flaschen auf jedes Teil sollen.",
             "environment": "client",
@@ -66,7 +66,7 @@ jobs:
           mkdir -p "mod/$(dirname src/main/java/de/mendinghelfer/MendingHelfer.java)"
           cat > mod/src/main/java/de/mendinghelfer/MendingHelfer.java <<'ENDE'
           package de.mendinghelfer;
- 
+
           import net.fabricmc.api.ClientModInitializer;
           import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
           import net.minecraft.client.DeltaTracker;
@@ -82,7 +82,7 @@ jobs:
           import net.minecraft.world.item.Items;
           import net.minecraft.world.item.enchantment.Enchantment;
           import net.minecraft.world.item.enchantment.Enchantments;
- 
+
           public class MendingHelfer implements ClientModInitializer {
               // Eine Flasche repariert im Schnitt 14 Haltbarkeit
               private static final int PRO_FLASCHE = 14;
@@ -93,26 +93,26 @@ jobs:
               private static final EquipmentSlot[] SLOTS = {
                   EquipmentSlot.FEET, EquipmentSlot.LEGS, EquipmentSlot.CHEST, EquipmentSlot.HEAD
               };
- 
+
               @Override
               public void onInitializeClient() {
                   HudElementRegistry.addLast(
                       Identifier.fromNamespaceAndPath("mendinghelfer", "armor_hud"),
                       MendingHelfer::zeichnen);
               }
- 
+
               private static void zeichnen(GuiGraphics graphics, DeltaTracker delta) {
                   Minecraft client = Minecraft.getInstance();
                   Player player = client.player;
                   if (player == null || client.options.hideGui || player.isSpectator()) return;
- 
+
                   Inventory inventar = player.getInventory();
                   int flaschen = 0;
                   for (int i = 0; i < inventar.getContainerSize(); i++) {
                       ItemStack stack = inventar.getItem(i);
                       if (stack.is(Items.EXPERIENCE_BOTTLE)) flaschen += stack.getCount();
                   }
- 
+
                   int[] haltbar = new int[4];
                   int[] maximum = new int[4];
                   int[] anteil = new int[4];
@@ -123,7 +123,7 @@ jobs:
                       if (maximum[i] == 0) continue;
                       haltbar[i] = stack.getMaxDamage() - stack.getDamageValue();
                   }
- 
+
                   // Jede Flasche geht an das Teil mit der niedrigsten Haltbarkeit
                   for (int n = 0; n < flaschen; n++) {
                       int ziel = -1;
@@ -135,7 +135,7 @@ jobs:
                       anteil[ziel]++;
                       haltbar[ziel] = Math.min(maximum[ziel], haltbar[ziel] + PRO_FLASCHE);
                   }
- 
+
                   int summe = 0;
                   int teile = 0;
                   for (int i = 0; i < 4; i++) {
@@ -143,39 +143,42 @@ jobs:
                       summe += haltbar[i];
                       teile++;
                   }
- 
- 
+
+
                   Font font = client.font;
                   // Links neben der Hotbar, mit Platz fuer die Nebenhand
                   int start = Math.max(40, graphics.guiWidth() / 2 - 91 - 32 - 4 * 20);
                   int unten = graphics.guiHeight();
- 
+
                   // Zusatzzahl links neben der Ruestung: Durchschnitt nach dem Menden
                   if (teile > 0) {
                       String text = flaschen >= AB_MAX ? "MAX" : String.valueOf(summe / teile);
                       graphics.drawString(font, text, start - 6 - font.width(text), unten - 13, 0xFF55FFFF, true);
                   }
- 
+
                   for (int i = 0; i < 4; i++) {
                       ItemStack stack = player.getItemBySlot(SLOTS[i]);
                       if (stack.isEmpty()) continue;
                       int x = start + i * 20;
- 
+
                       graphics.renderItem(stack, x, unten - 18);
- 
+                      if (hatExplosionsschutz(stack)) {
+                          graphics.drawCenteredString(font, "BP", x + 8, unten - 9, 0xFFFFAA00);
+                      }
+
                       if (stack.isDamageableItem()) {
                           int rest = stack.getMaxDamage() - stack.getDamageValue();
                           int farbe = 0xFF000000 | stack.getBarColor();
                           graphics.drawCenteredString(font, String.valueOf(rest), x + 8, unten - 28, farbe);
                       }
- 
+
                       if (anteil[i] > 0) {
                           graphics.renderItem(new ItemStack(Items.EXPERIENCE_BOTTLE), x, unten - 47);
                           graphics.drawCenteredString(font, String.valueOf(anteil[i]), x + 11, unten - 38, 0xFFFFFFFF);
                       }
                   }
               }
- 
+
               // Bis zu dieser Haltbarkeit wird gemendet, 0 = Teil wird nicht gerechnet
               private static int grenze(ItemStack stack) {
                   if (stack.is(Items.NETHERITE_HELMET) || stack.is(Items.NETHERITE_CHESTPLATE)
@@ -188,8 +191,19 @@ jobs:
                   }
                   return 0;
               }
- 
- 
+
+
+              // Explosionsschutz (Blast Protection) Stufe 4 oder hoeher
+              private static boolean hatExplosionsschutz(ItemStack stack) {
+                  for (Holder<Enchantment> e : stack.getEnchantments().keySet()) {
+                      if (e.is(Enchantments.BLAST_PROTECTION)) {
+                          return stack.getEnchantments().getLevel(e) >= 4;
+                      }
+                  }
+                  return false;
+              }
+
+
               private static boolean hatReparatur(ItemStack stack) {
                   for (Holder<Enchantment> e : stack.getEnchantments().keySet()) {
                       if (e.is(Enchantments.MENDING)) return true;
@@ -212,4 +226,3 @@ jobs:
         with:
           name: mending-helfer
           path: mod/build/libs/*.jar
- 
