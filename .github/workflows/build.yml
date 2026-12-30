@@ -26,7 +26,7 @@ jobs:
               id 'net.fabricmc.fabric-loom-remap' version '1.14-SNAPSHOT'
           }
 
-          version = '7.0.0'
+          version = '8.0.0'
           base { archivesName = 'mending-helfer-1.21.11' }
 
           repositories {
@@ -34,7 +34,7 @@ jobs:
           }
 
           dependencies {
-              modCompileOnly 'com.terraformersmc:modmenu:17.0.0'
+              modCompileOnly 'com.terraformersmc:modmenu:18.0.0'
               minecraft 'com.mojang:minecraft:1.21.11'
               mappings loom.officialMojangMappings()
               modImplementation 'net.fabricmc:fabric-loader:0.18.1'
@@ -51,7 +51,7 @@ jobs:
           {
             "schemaVersion": 1,
             "id": "mendinghelfer",
-            "version": "7.0.0",
+            "version": "8.0.0",
             "name": "Mending-Helfer",
             "description": "Armor-HUD: zeigt, wie viele XP-Flaschen auf jedes Teil sollen.",
             "environment": "client",
@@ -164,6 +164,15 @@ jobs:
                   }
 
 
+                  String schnitt = null;
+                  if (teile > 0) schnitt = flaschen >= AB_MAX ? "MAX" : String.valueOf(summe / teile);
+                  boolean[] bp = new boolean[4];
+                  for (int i = 0; i < 4; i++) bp[i] = hatExplosionsschutz(ruestung[i]);
+                  hud(graphics, font, ruestung, anteil, schnitt, bp);
+              }
+
+              static void hud(GuiGraphics graphics, Font font, ItemStack[] ruestung, int[] anteil, String schnitt, boolean[] bp) {
+                  Einstellungen e = Einstellungen.aktuell;
                   int[] pos = position(graphics.guiWidth(), graphics.guiHeight());
                   float faktor = e.groesse / 100f;
 
@@ -172,37 +181,40 @@ jobs:
                   graphics.pose().scale(faktor, faktor);
                   // Ab hier: 0/0 ist die untere linke Ecke des HUD
 
-                  if (e.zeigeDurchschnitt && teile > 0) {
-                      String text = flaschen >= AB_MAX ? "MAX" : String.valueOf(summe / teile);
-                      int tx = e.hochkant ? 0 : -6 - font.width(text);
-                      int ty = e.hochkant ? -9 : -13;
-                      graphics.drawString(font, text, tx, ty, e.colorDurchschnitt, true);
+                  if (e.zeigeDurchschnitt && schnitt != null) {
+                      int tx;
+                      if (e.hochkant) tx = e.gespiegelt ? 68 - font.width(schnitt) : 0;
+                      else tx = e.gespiegelt ? 82 : -6 - font.width(schnitt);
+                      graphics.drawString(font, schnitt, tx, e.hochkant ? -9 : -13, e.colorDurchschnitt, true);
                   }
 
                   for (int i = 0; i < 4; i++) {
                       ItemStack stack = ruestung[i];
                       if (stack.isEmpty()) continue;
                       // Index 0 = Schuhe, 3 = Helm. Hochkant steht der Helm oben.
-                      int x = e.hochkant ? 0 : i * 20;
+                      int x = e.hochkant ? (e.gespiegelt ? 52 : 0) : i * 20;
                       int y = e.hochkant ? -84 + (3 - i) * 18 : -18;
 
                       graphics.renderItem(stack, x, y);
-                      if (e.zeigeBP && hatExplosionsschutz(stack)) {
+                      if (e.zeigeBP && bp[i]) {
                           graphics.drawCenteredString(font, "BP", x + 8, y + 9, e.colorBP);
                       }
 
                       if (e.zeigeHaltbarkeit && stack.isDamageableItem()) {
                           int rest = stack.getMaxDamage() - stack.getDamageValue();
                           int farbe = e.haltbarkeitAuto ? 0xFF000000 | stack.getBarColor() : e.colorHaltbarkeit;
-                          if (e.hochkant) graphics.drawString(font, String.valueOf(rest), x + 19, y + 4, farbe, true);
+                          if (e.hochkant) {
+                              int tx = e.gespiegelt ? x - 3 - font.width(String.valueOf(rest)) : x + 19;
+                              graphics.drawString(font, String.valueOf(rest), tx, y + 4, farbe, true);
+                          }
                           else graphics.drawCenteredString(font, String.valueOf(rest), x + 8, y - 10, farbe);
                       }
 
                       if (e.zeigeFlaschen && anteil[i] > 0) {
-                          int fx = e.hochkant ? x + 40 : x;
+                          int fx = e.hochkant ? (e.gespiegelt ? x - 40 : x + 40) : x;
                           int fy = e.hochkant ? y : y - 29;
                           graphics.renderItem(new ItemStack(Items.EXPERIENCE_BOTTLE), fx, fy);
-                          graphics.drawCenteredString(font, String.valueOf(anteil[i]), fx + (e.hochkant ? 20 : 11),
+                          graphics.drawCenteredString(font, String.valueOf(anteil[i]), fx + (e.hochkant ? (e.gespiegelt ? -4 : 20) : 11),
                               fy + (e.hochkant ? 4 : 9), e.colorFlaschen);
                       }
                   }
@@ -221,10 +233,11 @@ jobs:
                   Einstellungen e = Einstellungen.aktuell;
                   float f = e.groesse / 100f;
                   int[] s = standard(breite, hoehe);
-                  int links = e.hochkant ? 0 : Math.round(36 * f);
+                  int links = e.hochkant || e.gespiegelt ? 0 : Math.round(36 * f);
+                  int rechts = !e.hochkant && e.gespiegelt ? Math.round(36 * f) : 0;
                   int w = Math.round((e.hochkant ? 68 : 80) * f);
                   int h = Math.round((e.hochkant ? 84 : 47) * f);
-                  int x = Math.max(links, Math.min(s[0] + e.verschiebenX, breite - w));
+                  int x = Math.max(links, Math.min(s[0] + e.verschiebenX, breite - w - rechts));
                   int y = Math.max(h, Math.min(s[1] + e.verschiebenY, hoehe));
                   return new int[] {x, y};
               }
@@ -234,10 +247,11 @@ jobs:
                   Einstellungen e = Einstellungen.aktuell;
                   float f = e.groesse / 100f;
                   int[] p = position(breite, hoehe);
-                  int links = e.hochkant ? 0 : Math.round(36 * f);
+                  int links = e.hochkant || e.gespiegelt ? 0 : Math.round(36 * f);
+                  int rechts = !e.hochkant && e.gespiegelt ? Math.round(36 * f) : 0;
                   int w = Math.round((e.hochkant ? 68 : 80) * f);
                   int h = Math.round((e.hochkant ? 84 : 47) * f);
-                  return mx >= p[0] - links && mx <= p[0] + w && my >= p[1] - h && my <= p[1];
+                  return mx >= p[0] - links && mx <= p[0] + w + rechts && my >= p[1] - h && my <= p[1];
               }
 
               // Bis zu dieser Haltbarkeit wird gemendet, 0 = Teil wird nicht gerechnet
@@ -290,6 +304,7 @@ jobs:
               public int zielNetherite = 400;
               public int zielDiamant = 350;
               public boolean hochkant = false;
+              public boolean gespiegelt = false;
               public boolean haltbarkeitAuto = true;
               public int colorHaltbarkeit = 0xFFFFFFFF;
               public int colorFlaschen = 0xFFFFFFFF;
@@ -407,7 +422,11 @@ jobs:
                   addRenderableWidget(Button.builder(Component.literal(richtungText()), knopf -> {
                       e.hochkant = !e.hochkant;
                       knopf.setMessage(Component.literal(richtungText()));
-                  }).bounds(r, 79, 150, 17).build());
+                  }).bounds(r, 79, 74, 17).build());
+                  addRenderableWidget(Button.builder(Component.literal(spiegelText()), knopf -> {
+                      e.gespiegelt = !e.gespiegelt;
+                      knopf.setMessage(Component.literal(spiegelText()));
+                  }).bounds(r + 76, 79, 74, 17).build());
                   schalter(r, 98, "Haltbarkeit", e.zeigeHaltbarkeit, v -> e.zeigeHaltbarkeit = v == 1);
                   schalter(r, 117, "Flaschen", e.zeigeFlaschen, v -> e.zeigeFlaschen = v == 1);
                   schalter(r, 136, "Durchschnitt", e.zeigeDurchschnitt, v -> e.zeigeDurchschnitt = v == 1);
@@ -425,7 +444,11 @@ jobs:
               }
 
               private String richtungText() {
-                  return "Ausrichtung: " + (Einstellungen.aktuell.hochkant ? "Hochkant" : "Quer");
+                  return Einstellungen.aktuell.hochkant ? "Hochkant" : "Quer";
+              }
+
+              private String spiegelText() {
+                  return "Spiegeln: " + (Einstellungen.aktuell.gespiegelt ? "AN" : "AUS");
               }
 
               private void regler(int x, int y, String name, int min, int max, int wert, IntConsumer setzen) {
@@ -609,7 +632,12 @@ jobs:
                           new ItemStack(Items.NETHERITE_BOOTS), new ItemStack(Items.NETHERITE_LEGGINGS),
                           new ItemStack(Items.NETHERITE_CHESTPLATE), new ItemStack(Items.NETHERITE_HELMET)
                       };
-                      MendingHelfer.anzeigen(graphics, font, beispiel, 64);
+                      // Beispielwerte, damit alle Farben sichtbar sind
+                      for (int i = 0; i < 4; i++) {
+                          beispiel[i].setDamageValue(beispiel[i].getMaxDamage() - 200 - i * 40);
+                      }
+                      MendingHelfer.hud(graphics, font, beispiel, new int[] {14, 11, 8, 5}, "320",
+                          new boolean[] {false, true, false, false});
                       graphics.drawCenteredString(font, "HUD mit der Maus ziehen", width / 2, 200, 0xFFAAAAAA);
                   }
               }
