@@ -26,10 +26,15 @@ jobs:
               id 'net.fabricmc.fabric-loom-remap' version '1.14-SNAPSHOT'
           }
 
-          version = '5.0.0'
+          version = '6.0.0'
           base { archivesName = 'mending-helfer-1.21.11' }
 
+          repositories {
+              maven { url = 'https://maven.terraformersmc.com/releases/' }
+          }
+
           dependencies {
+              modCompileOnly 'com.terraformersmc:modmenu:17.0.0'
               minecraft 'com.mojang:minecraft:1.21.11'
               mappings loom.officialMojangMappings()
               modImplementation 'net.fabricmc:fabric-loader:0.18.1'
@@ -46,13 +51,16 @@ jobs:
           {
             "schemaVersion": 1,
             "id": "mendinghelfer",
-            "version": "5.0.0",
+            "version": "6.0.0",
             "name": "Mending-Helfer",
             "description": "Armor-HUD: zeigt, wie viele XP-Flaschen auf jedes Teil sollen.",
             "environment": "client",
             "entrypoints": {
               "client": [
                 "de.mendinghelfer.MendingHelfer"
+              ],
+              "modmenu": [
+                "de.mendinghelfer.ModMenuAnbindung"
               ]
             },
             "depends": {
@@ -60,6 +68,9 @@ jobs:
               "minecraft": "1.21.11",
               "java": ">=21",
               "fabric-api": "*"
+            },
+            "suggests": {
+              "modmenu": "*"
             }
           }
           ENDE
@@ -86,8 +97,6 @@ jobs:
           public class MendingHelfer implements ClientModInitializer {
               // Eine Flasche repariert im Schnitt 14 Haltbarkeit
               private static final int PRO_FLASCHE = 14;
-              private static final int ZIEL_NETHERITE = 400;
-              private static final int ZIEL_DIAMANT = 350;
               // Ab 3 Stacks Flaschen zeigt die Zusatzzahl MAX
               private static final int AB_MAX = 3 * 64;
               private static final EquipmentSlot[] SLOTS = {
@@ -96,6 +105,7 @@ jobs:
 
               @Override
               public void onInitializeClient() {
+                  Einstellungen.laden();
                   HudElementRegistry.addLast(
                       Identifier.fromNamespaceAndPath("mendinghelfer", "armor_hud"),
                       MendingHelfer::zeichnen);
@@ -105,6 +115,8 @@ jobs:
                   Minecraft client = Minecraft.getInstance();
                   Player player = client.player;
                   if (player == null || client.options.hideGui || player.isSpectator()) return;
+                  // Im Einstellungsmenue zeichnet das Menue selbst die Vorschau
+                  if (client.screen instanceof EinstellungenScreen) return;
 
                   Inventory inventar = player.getInventory();
                   int flaschen = 0;
@@ -113,11 +125,18 @@ jobs:
                       if (stack.is(Items.EXPERIENCE_BOTTLE)) flaschen += stack.getCount();
                   }
 
+                  ItemStack[] ruestung = new ItemStack[4];
+                  for (int i = 0; i < 4; i++) ruestung[i] = player.getItemBySlot(SLOTS[i]);
+                  anzeigen(graphics, client.font, ruestung, flaschen);
+              }
+
+              static void anzeigen(GuiGraphics graphics, Font font, ItemStack[] ruestung, int flaschen) {
+                  Einstellungen e = Einstellungen.aktuell;
                   int[] haltbar = new int[4];
                   int[] maximum = new int[4];
                   int[] anteil = new int[4];
                   for (int i = 0; i < 4; i++) {
-                      ItemStack stack = player.getItemBySlot(SLOTS[i]);
+                      ItemStack stack = ruestung[i];
                       if (!stack.isDamageableItem() || !hatReparatur(stack)) continue;
                       maximum[i] = grenze(stack);
                       if (maximum[i] == 0) continue;
@@ -145,49 +164,58 @@ jobs:
                   }
 
 
-                  Font font = client.font;
-                  // Links neben der Hotbar, mit Platz fuer die Nebenhand
-                  int start = Math.max(40, graphics.guiWidth() / 2 - 91 - 32 - 4 * 20);
-                  int unten = graphics.guiHeight();
+                  // Position: links neben der Hotbar plus Verschiebung aus den Einstellungen
+                  float faktor = e.groesse / 100f;
+                  int links = Math.round(36 * faktor);
+                  int x0 = graphics.guiWidth() / 2 - 91 - 32 - Math.round(80 * faktor) + e.verschiebenX;
+                  x0 = Math.max(links, Math.min(x0, graphics.guiWidth() - Math.round(80 * faktor)));
+                  int y0 = graphics.guiHeight() + e.verschiebenY;
 
-                  // Zusatzzahl links neben der Ruestung: Durchschnitt nach dem Menden
-                  if (teile > 0) {
+                  graphics.pose().pushMatrix();
+                  graphics.pose().translate((float) x0, (float) y0);
+                  graphics.pose().scale(faktor, faktor);
+                  // Ab hier: 0/0 ist die untere linke Ecke des HUD
+
+                  if (e.zeigeDurchschnitt && teile > 0) {
                       String text = flaschen >= AB_MAX ? "MAX" : String.valueOf(summe / teile);
-                      graphics.drawString(font, text, start - 6 - font.width(text), unten - 13, 0xFF55FFFF, true);
+                      graphics.drawString(font, text, -6 - font.width(text), -13, Einstellungen.farbe(e.farbeDurchschnitt), true);
                   }
 
                   for (int i = 0; i < 4; i++) {
-                      ItemStack stack = player.getItemBySlot(SLOTS[i]);
+                      ItemStack stack = ruestung[i];
                       if (stack.isEmpty()) continue;
-                      int x = start + i * 20;
+                      int x = i * 20;
 
-                      graphics.renderItem(stack, x, unten - 18);
-                      if (hatExplosionsschutz(stack)) {
-                          graphics.drawCenteredString(font, "BP", x + 8, unten - 9, 0xFFFFAA00);
+                      graphics.renderItem(stack, x, -18);
+                      if (e.zeigeBP && hatExplosionsschutz(stack)) {
+                          graphics.drawCenteredString(font, "BP", x + 8, -9, Einstellungen.farbe(e.farbeBP));
                       }
 
-                      if (stack.isDamageableItem()) {
+                      if (e.zeigeHaltbarkeit && stack.isDamageableItem()) {
                           int rest = stack.getMaxDamage() - stack.getDamageValue();
-                          int farbe = 0xFF000000 | stack.getBarColor();
-                          graphics.drawCenteredString(font, String.valueOf(rest), x + 8, unten - 28, farbe);
+                          // Farbe 0 = Automatisch (wie der Haltbarkeitsbalken)
+                          int farbe = e.farbeHaltbarkeit == 0 ? 0xFF000000 | stack.getBarColor()
+                                  : Einstellungen.farbe(e.farbeHaltbarkeit);
+                          graphics.drawCenteredString(font, String.valueOf(rest), x + 8, -28, farbe);
                       }
 
-                      if (anteil[i] > 0) {
-                          graphics.renderItem(new ItemStack(Items.EXPERIENCE_BOTTLE), x, unten - 47);
-                          graphics.drawCenteredString(font, String.valueOf(anteil[i]), x + 11, unten - 38, 0xFFFFFFFF);
+                      if (e.zeigeFlaschen && anteil[i] > 0) {
+                          graphics.renderItem(new ItemStack(Items.EXPERIENCE_BOTTLE), x, -47);
+                          graphics.drawCenteredString(font, String.valueOf(anteil[i]), x + 11, -38, Einstellungen.farbe(e.farbeFlaschen));
                       }
                   }
+                  graphics.pose().popMatrix();
               }
 
               // Bis zu dieser Haltbarkeit wird gemendet, 0 = Teil wird nicht gerechnet
               private static int grenze(ItemStack stack) {
                   if (stack.is(Items.NETHERITE_HELMET) || stack.is(Items.NETHERITE_CHESTPLATE)
                           || stack.is(Items.NETHERITE_LEGGINGS) || stack.is(Items.NETHERITE_BOOTS)) {
-                      return ZIEL_NETHERITE;
+                      return Math.min(Einstellungen.aktuell.zielNetherite, stack.getMaxDamage());
                   }
                   if (stack.is(Items.DIAMOND_HELMET) || stack.is(Items.DIAMOND_CHESTPLATE)
                           || stack.is(Items.DIAMOND_LEGGINGS) || stack.is(Items.DIAMOND_BOOTS)) {
-                      return ZIEL_DIAMANT;
+                      return Math.min(Einstellungen.aktuell.zielDiamant, stack.getMaxDamage());
                   }
                   return 0;
               }
@@ -209,6 +237,200 @@ jobs:
                       if (e.is(Enchantments.MENDING)) return true;
                   }
                   return false;
+              }
+          }
+          ENDE
+          mkdir -p "mod/$(dirname src/main/java/de/mendinghelfer/Einstellungen.java)"
+          cat > mod/src/main/java/de/mendinghelfer/Einstellungen.java <<'ENDE'
+          package de.mendinghelfer;
+
+          import com.google.gson.Gson;
+          import com.google.gson.GsonBuilder;
+          import java.nio.file.Files;
+          import java.nio.file.Path;
+          import net.fabricmc.loader.api.FabricLoader;
+
+          public class Einstellungen {
+              static final String[] FARBNAMEN = {"Automatisch", "Weiss", "Rot", "Orange", "Gelb", "Gruen", "Aqua", "Blau", "Pink", "Lila", "Grau"};
+              private static final int[] FARBEN = {0xFFFFFFFF, 0xFFFFFFFF, 0xFFFF5555, 0xFFFFAA00, 0xFFFFFF55, 0xFF55FF55,
+                  0xFF55FFFF, 0xFF5555FF, 0xFFFF55FF, 0xFFAA00AA, 0xFFAAAAAA};
+
+              public int groesse = 100;
+              public int verschiebenX = 0;
+              public int verschiebenY = 0;
+              public int zielNetherite = 400;
+              public int zielDiamant = 350;
+              public int farbeHaltbarkeit = 0;
+              public int farbeFlaschen = 1;
+              public int farbeDurchschnitt = 6;
+              public int farbeBP = 3;
+              public boolean zeigeHaltbarkeit = true;
+              public boolean zeigeFlaschen = true;
+              public boolean zeigeDurchschnitt = true;
+              public boolean zeigeBP = true;
+
+              static Einstellungen aktuell = new Einstellungen();
+              private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
+
+              static int farbe(int index) {
+                  return FARBEN[Math.floorMod(index, FARBEN.length)];
+              }
+
+              private static Path datei() {
+                  return FabricLoader.getInstance().getConfigDir().resolve("mendinghelfer.json");
+              }
+
+              static void laden() {
+                  try {
+                      if (Files.exists(datei())) {
+                          Einstellungen geladen = GSON.fromJson(Files.readString(datei()), Einstellungen.class);
+                          if (geladen != null) aktuell = geladen;
+                      }
+                  } catch (Exception fehler) {
+                      // Kaputte Datei: Standardwerte behalten
+                  }
+              }
+
+              static void speichern() {
+                  try {
+                      Files.writeString(datei(), GSON.toJson(aktuell));
+                  } catch (Exception fehler) {
+                      System.err.println("Mending-Helfer: Speichern fehlgeschlagen: " + fehler);
+                  }
+              }
+          }
+          ENDE
+          mkdir -p "mod/$(dirname src/main/java/de/mendinghelfer/EinstellungenScreen.java)"
+          cat > mod/src/main/java/de/mendinghelfer/EinstellungenScreen.java <<'ENDE'
+          package de.mendinghelfer;
+
+          import java.util.function.IntConsumer;
+          import net.minecraft.client.gui.GuiGraphics;
+          import net.minecraft.client.gui.components.AbstractSliderButton;
+          import net.minecraft.client.gui.components.Button;
+          import net.minecraft.client.gui.screens.Screen;
+          import net.minecraft.network.chat.Component;
+          import net.minecraft.world.item.ItemStack;
+          import net.minecraft.world.item.Items;
+
+          public class EinstellungenScreen extends Screen {
+              private final Screen vorher;
+              private int nummer;
+
+              public EinstellungenScreen(Screen vorher) {
+                  super(Component.literal("Mending-Helfer"));
+                  this.vorher = vorher;
+              }
+
+              @Override
+              protected void init() {
+                  nummer = 0;
+                  Einstellungen e = Einstellungen.aktuell;
+                  regler("Groesse %", 50, 200, e.groesse, v -> e.groesse = v);
+                  regler("Netherite bis", 100, 592, e.zielNetherite, v -> e.zielNetherite = v);
+                  regler("Position links/rechts", -300, 700, e.verschiebenX, v -> e.verschiebenX = v);
+                  regler("Diamant bis", 100, 528, e.zielDiamant, v -> e.zielDiamant = v);
+                  regler("Position hoch/runter", -500, 0, e.verschiebenY, v -> e.verschiebenY = v);
+                  farbwahl("Farbe Haltbarkeit", 0, e.farbeHaltbarkeit, v -> e.farbeHaltbarkeit = v);
+                  farbwahl("Farbe Flaschenzahl", 1, e.farbeFlaschen, v -> e.farbeFlaschen = v);
+                  farbwahl("Farbe Durchschnitt", 1, e.farbeDurchschnitt, v -> e.farbeDurchschnitt = v);
+                  farbwahl("Farbe BP", 1, e.farbeBP, v -> e.farbeBP = v);
+                  schalter("Haltbarkeit", e.zeigeHaltbarkeit, v -> e.zeigeHaltbarkeit = v == 1);
+                  schalter("Flaschen", e.zeigeFlaschen, v -> e.zeigeFlaschen = v == 1);
+                  schalter("Durchschnitt", e.zeigeDurchschnitt, v -> e.zeigeDurchschnitt = v == 1);
+                  schalter("BP", e.zeigeBP, v -> e.zeigeBP = v == 1);
+
+                  addRenderableWidget(Button.builder(Component.literal("Zuruecksetzen"), knopf -> {
+                      Einstellungen.aktuell = new Einstellungen();
+                      rebuildWidgets();
+                  }).bounds(spalte(), zeile(), 150, 18).build());
+                  nummer++;
+                  addRenderableWidget(Button.builder(Component.literal("Fertig"), knopf -> onClose())
+                      .bounds(width / 2 - 75, zeile() + 2, 150, 18).build());
+              }
+
+              // Die Elemente werden der Reihe nach in zwei Spalten gesetzt
+              private int spalte() {
+                  return width / 2 - 154 + (nummer % 2) * 158;
+              }
+
+              private int zeile() {
+                  return 20 + (nummer / 2) * 20;
+              }
+
+              private void regler(String name, int min, int max, int wert, IntConsumer setzen) {
+                  double start = Math.max(0, Math.min(1, (wert - min) / (double) (max - min)));
+                  addRenderableWidget(new AbstractSliderButton(spalte(), zeile(), 150, 18, Component.literal(name + ": " + wert), start) {
+                      private int zahl() {
+                          return min + (int) Math.round(value * (max - min));
+                      }
+
+                      @Override
+                      protected void updateMessage() {
+                          setMessage(Component.literal(name + ": " + zahl()));
+                      }
+
+                      @Override
+                      protected void applyValue() {
+                          setzen.accept(zahl());
+                      }
+                  });
+                  nummer++;
+              }
+
+              private void farbwahl(String name, int erste, int wert, IntConsumer setzen) {
+                  int[] jetzt = {wert};
+                  String[] namen = Einstellungen.FARBNAMEN;
+                  addRenderableWidget(Button.builder(Component.literal(name + ": " + namen[wert]), knopf -> {
+                      jetzt[0] = jetzt[0] + 1 >= namen.length ? erste : jetzt[0] + 1;
+                      setzen.accept(jetzt[0]);
+                      knopf.setMessage(Component.literal(name + ": " + namen[jetzt[0]]));
+                  }).bounds(spalte(), zeile(), 150, 18).build());
+                  nummer++;
+              }
+
+              private void schalter(String name, boolean wert, IntConsumer setzen) {
+                  boolean[] an = {wert};
+                  addRenderableWidget(Button.builder(Component.literal(name + ": " + (wert ? "AN" : "AUS")), knopf -> {
+                      an[0] = !an[0];
+                      setzen.accept(an[0] ? 1 : 0);
+                      knopf.setMessage(Component.literal(name + ": " + (an[0] ? "AN" : "AUS")));
+                  }).bounds(spalte(), zeile(), 150, 18).build());
+                  nummer++;
+              }
+
+              @Override
+              public void render(GuiGraphics graphics, int mausX, int mausY, float delta) {
+                  super.render(graphics, mausX, mausY, delta);
+                  graphics.drawCenteredString(font, title, width / 2, 7, 0xFFFFFFFF);
+                  // Vorschau mit Beispiel-Ruestung
+                  if (minecraft.level != null) {
+                      ItemStack[] beispiel = {
+                          new ItemStack(Items.NETHERITE_BOOTS), new ItemStack(Items.NETHERITE_LEGGINGS),
+                          new ItemStack(Items.NETHERITE_CHESTPLATE), new ItemStack(Items.NETHERITE_HELMET)
+                      };
+                      MendingHelfer.anzeigen(graphics, font, beispiel, 64);
+                  }
+              }
+
+              @Override
+              public void onClose() {
+                  Einstellungen.speichern();
+                  minecraft.setScreen(vorher);
+              }
+          }
+          ENDE
+          mkdir -p "mod/$(dirname src/main/java/de/mendinghelfer/ModMenuAnbindung.java)"
+          cat > mod/src/main/java/de/mendinghelfer/ModMenuAnbindung.java <<'ENDE'
+          package de.mendinghelfer;
+
+          import com.terraformersmc.modmenu.api.ConfigScreenFactory;
+          import com.terraformersmc.modmenu.api.ModMenuApi;
+
+          public class ModMenuAnbindung implements ModMenuApi {
+              @Override
+              public ConfigScreenFactory<?> getModConfigScreenFactory() {
+                  return EinstellungenScreen::new;
               }
           }
           ENDE
