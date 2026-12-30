@@ -34,7 +34,7 @@ jobs:
           }
 
           dependencies {
-              modCompileOnly 'com.terraformersmc:modmenu:18.0.0'
+              modCompileOnly 'com.terraformersmc:modmenu:17.0.0'
               minecraft 'com.mojang:minecraft:1.21.11'
               mappings loom.officialMojangMappings()
               modImplementation 'net.fabricmc:fabric-loader:0.18.1'
