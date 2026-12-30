@@ -26,7 +26,7 @@ jobs:
               id 'net.fabricmc.fabric-loom-remap' version '1.14-SNAPSHOT'
           }
 
-          version = '6.0.0'
+          version = '7.0.0'
           base { archivesName = 'mending-helfer-1.21.11' }
 
           repositories {
@@ -51,7 +51,7 @@ jobs:
           {
             "schemaVersion": 1,
             "id": "mendinghelfer",
-            "version": "6.0.0",
+            "version": "7.0.0",
             "name": "Mending-Helfer",
             "description": "Armor-HUD: zeigt, wie viele XP-Flaschen auf jedes Teil sollen.",
             "environment": "client",
@@ -164,47 +164,80 @@ jobs:
                   }
 
 
-                  // Position: links neben der Hotbar plus Verschiebung aus den Einstellungen
+                  int[] pos = position(graphics.guiWidth(), graphics.guiHeight());
                   float faktor = e.groesse / 100f;
-                  int links = Math.round(36 * faktor);
-                  int x0 = graphics.guiWidth() / 2 - 91 - 32 - Math.round(80 * faktor) + e.verschiebenX;
-                  x0 = Math.max(links, Math.min(x0, graphics.guiWidth() - Math.round(80 * faktor)));
-                  int y0 = graphics.guiHeight() + e.verschiebenY;
 
                   graphics.pose().pushMatrix();
-                  graphics.pose().translate((float) x0, (float) y0);
+                  graphics.pose().translate((float) pos[0], (float) pos[1]);
                   graphics.pose().scale(faktor, faktor);
                   // Ab hier: 0/0 ist die untere linke Ecke des HUD
 
                   if (e.zeigeDurchschnitt && teile > 0) {
                       String text = flaschen >= AB_MAX ? "MAX" : String.valueOf(summe / teile);
-                      graphics.drawString(font, text, -6 - font.width(text), -13, Einstellungen.farbe(e.farbeDurchschnitt), true);
+                      int tx = e.hochkant ? 0 : -6 - font.width(text);
+                      int ty = e.hochkant ? -9 : -13;
+                      graphics.drawString(font, text, tx, ty, e.colorDurchschnitt, true);
                   }
 
                   for (int i = 0; i < 4; i++) {
                       ItemStack stack = ruestung[i];
                       if (stack.isEmpty()) continue;
-                      int x = i * 20;
+                      // Index 0 = Schuhe, 3 = Helm. Hochkant steht der Helm oben.
+                      int x = e.hochkant ? 0 : i * 20;
+                      int y = e.hochkant ? -84 + (3 - i) * 18 : -18;
 
-                      graphics.renderItem(stack, x, -18);
+                      graphics.renderItem(stack, x, y);
                       if (e.zeigeBP && hatExplosionsschutz(stack)) {
-                          graphics.drawCenteredString(font, "BP", x + 8, -9, Einstellungen.farbe(e.farbeBP));
+                          graphics.drawCenteredString(font, "BP", x + 8, y + 9, e.colorBP);
                       }
 
                       if (e.zeigeHaltbarkeit && stack.isDamageableItem()) {
                           int rest = stack.getMaxDamage() - stack.getDamageValue();
-                          // Farbe 0 = Automatisch (wie der Haltbarkeitsbalken)
-                          int farbe = e.farbeHaltbarkeit == 0 ? 0xFF000000 | stack.getBarColor()
-                                  : Einstellungen.farbe(e.farbeHaltbarkeit);
-                          graphics.drawCenteredString(font, String.valueOf(rest), x + 8, -28, farbe);
+                          int farbe = e.haltbarkeitAuto ? 0xFF000000 | stack.getBarColor() : e.colorHaltbarkeit;
+                          if (e.hochkant) graphics.drawString(font, String.valueOf(rest), x + 19, y + 4, farbe, true);
+                          else graphics.drawCenteredString(font, String.valueOf(rest), x + 8, y - 10, farbe);
                       }
 
                       if (e.zeigeFlaschen && anteil[i] > 0) {
-                          graphics.renderItem(new ItemStack(Items.EXPERIENCE_BOTTLE), x, -47);
-                          graphics.drawCenteredString(font, String.valueOf(anteil[i]), x + 11, -38, Einstellungen.farbe(e.farbeFlaschen));
+                          int fx = e.hochkant ? x + 40 : x;
+                          int fy = e.hochkant ? y : y - 29;
+                          graphics.renderItem(new ItemStack(Items.EXPERIENCE_BOTTLE), fx, fy);
+                          graphics.drawCenteredString(font, String.valueOf(anteil[i]), fx + (e.hochkant ? 20 : 11),
+                              fy + (e.hochkant ? 4 : 9), e.colorFlaschen);
                       }
                   }
                   graphics.pose().popMatrix();
+              }
+
+              // Standardplatz: links neben der Hotbar
+              static int[] standard(int breite, int hoehe) {
+                  float f = Einstellungen.aktuell.groesse / 100f;
+                  int w = Einstellungen.aktuell.hochkant ? 68 : 80;
+                  return new int[] {breite / 2 - 91 - 32 - Math.round(w * f), hoehe};
+              }
+
+              // Untere linke Ecke des HUD, immer innerhalb des Bildschirms
+              static int[] position(int breite, int hoehe) {
+                  Einstellungen e = Einstellungen.aktuell;
+                  float f = e.groesse / 100f;
+                  int[] s = standard(breite, hoehe);
+                  int links = e.hochkant ? 0 : Math.round(36 * f);
+                  int w = Math.round((e.hochkant ? 68 : 80) * f);
+                  int h = Math.round((e.hochkant ? 84 : 47) * f);
+                  int x = Math.max(links, Math.min(s[0] + e.verschiebenX, breite - w));
+                  int y = Math.max(h, Math.min(s[1] + e.verschiebenY, hoehe));
+                  return new int[] {x, y};
+              }
+
+              // Liegt der Mauszeiger auf dem HUD?
+              static boolean getroffen(double mx, double my, int breite, int hoehe) {
+                  Einstellungen e = Einstellungen.aktuell;
+                  float f = e.groesse / 100f;
+                  int[] p = position(breite, hoehe);
+                  int links = e.hochkant ? 0 : Math.round(36 * f);
+                  int w = Math.round((e.hochkant ? 68 : 80) * f);
+                  int h = Math.round((e.hochkant ? 84 : 47) * f);
+                  return mx >= p[0] - links && mx <= p[0] + w && my >= p[1] - h && my <= p[1];
               }
 
               // Bis zu dieser Haltbarkeit wird gemendet, 0 = Teil wird nicht gerechnet
@@ -251,19 +284,17 @@ jobs:
           import net.fabricmc.loader.api.FabricLoader;
 
           public class Einstellungen {
-              static final String[] FARBNAMEN = {"Automatisch", "Weiss", "Rot", "Orange", "Gelb", "Gruen", "Aqua", "Blau", "Pink", "Lila", "Grau"};
-              private static final int[] FARBEN = {0xFFFFFFFF, 0xFFFFFFFF, 0xFFFF5555, 0xFFFFAA00, 0xFFFFFF55, 0xFF55FF55,
-                  0xFF55FFFF, 0xFF5555FF, 0xFFFF55FF, 0xFFAA00AA, 0xFFAAAAAA};
-
               public int groesse = 100;
               public int verschiebenX = 0;
               public int verschiebenY = 0;
               public int zielNetherite = 400;
               public int zielDiamant = 350;
-              public int farbeHaltbarkeit = 0;
-              public int farbeFlaschen = 1;
-              public int farbeDurchschnitt = 6;
-              public int farbeBP = 3;
+              public boolean hochkant = false;
+              public boolean haltbarkeitAuto = true;
+              public int colorHaltbarkeit = 0xFFFFFFFF;
+              public int colorFlaschen = 0xFFFFFFFF;
+              public int colorDurchschnitt = 0xFF55FFFF;
+              public int colorBP = 0xFFFFAA00;
               public boolean zeigeHaltbarkeit = true;
               public boolean zeigeFlaschen = true;
               public boolean zeigeDurchschnitt = true;
@@ -271,10 +302,6 @@ jobs:
 
               static Einstellungen aktuell = new Einstellungen();
               private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
-
-              static int farbe(int index) {
-                  return FARBEN[Math.floorMod(index, FARBEN.length)];
-              }
 
               private static Path datei() {
                   return FabricLoader.getInstance().getConfigDir().resolve("mendinghelfer.json");
@@ -309,58 +336,101 @@ jobs:
           import net.minecraft.client.gui.components.AbstractSliderButton;
           import net.minecraft.client.gui.components.Button;
           import net.minecraft.client.gui.screens.Screen;
+          import net.minecraft.client.input.MouseButtonEvent;
           import net.minecraft.network.chat.Component;
           import net.minecraft.world.item.ItemStack;
           import net.minecraft.world.item.Items;
 
           public class EinstellungenScreen extends Screen {
+              private static final String[] ZIELE = {"Haltbarkeit", "Flaschen", "Durchschnitt", "BP"};
+              private static final int RADIUS = 38;
               private final Screen vorher;
-              private int nummer;
+              private int ziel = 0;          // welche Farbe das Farbrad gerade aendert
+              private float ton, saettigung, helligkeit;
+              private boolean amRad, amHud;
+              private double griffX, griffY; // Abstand Maus zu HUD-Ecke beim Ziehen
 
               public EinstellungenScreen(Screen vorher) {
                   super(Component.literal("Mending-Helfer"));
                   this.vorher = vorher;
               }
 
+              private int links() {
+                  return width / 2 - 158;
+              }
+
+              private int radX() {
+                  return links() + 75;
+              }
+
+              private int radY() {
+                  return 104;
+              }
+
               @Override
               protected void init() {
-                  nummer = 0;
                   Einstellungen e = Einstellungen.aktuell;
-                  regler("Groesse %", 50, 200, e.groesse, v -> e.groesse = v);
-                  regler("Netherite bis", 100, 592, e.zielNetherite, v -> e.zielNetherite = v);
-                  regler("Position links/rechts", -300, 700, e.verschiebenX, v -> e.verschiebenX = v);
-                  regler("Diamant bis", 100, 528, e.zielDiamant, v -> e.zielDiamant = v);
-                  regler("Position hoch/runter", -500, 0, e.verschiebenY, v -> e.verschiebenY = v);
-                  farbwahl("Farbe Haltbarkeit", 0, e.farbeHaltbarkeit, v -> e.farbeHaltbarkeit = v);
-                  farbwahl("Farbe Flaschenzahl", 1, e.farbeFlaschen, v -> e.farbeFlaschen = v);
-                  farbwahl("Farbe Durchschnitt", 1, e.farbeDurchschnitt, v -> e.farbeDurchschnitt = v);
-                  farbwahl("Farbe BP", 1, e.farbeBP, v -> e.farbeBP = v);
-                  schalter("Haltbarkeit", e.zeigeHaltbarkeit, v -> e.zeigeHaltbarkeit = v == 1);
-                  schalter("Flaschen", e.zeigeFlaschen, v -> e.zeigeFlaschen = v == 1);
-                  schalter("Durchschnitt", e.zeigeDurchschnitt, v -> e.zeigeDurchschnitt = v == 1);
-                  schalter("BP", e.zeigeBP, v -> e.zeigeBP = v == 1);
+                  leseFarbe();
 
+                  // Auswahl, welche Farbe geaendert wird
+                  for (int i = 0; i < 4; i++) {
+                      int nr = i;
+                      String text = (nr == ziel ? "> " : "") + ZIELE[nr];
+                      addRenderableWidget(Button.builder(Component.literal(text), knopf -> {
+                          ziel = nr;
+                          rebuildWidgets();
+                      }).bounds(links() + (i % 2) * 76, 22 + (i / 2) * 19, 74, 17).build());
+                  }
+
+                  addRenderableWidget(new AbstractSliderButton(links(), 148, 150, 17,
+                          Component.literal("Helligkeit: " + Math.round(helligkeit * 100) + "%"), helligkeit) {
+                      @Override
+                      protected void updateMessage() {
+                          setMessage(Component.literal("Helligkeit: " + Math.round(value * 100) + "%"));
+                      }
+
+                      @Override
+                      protected void applyValue() {
+                          helligkeit = (float) value;
+                          schreibeFarbe();
+                      }
+                  });
+                  addRenderableWidget(Button.builder(Component.literal(autoText()), knopf -> {
+                      e.haltbarkeitAuto = !e.haltbarkeitAuto;
+                      knopf.setMessage(Component.literal(autoText()));
+                  }).bounds(links(), 167, 150, 17).build());
+
+                  int r = links() + 166;
+                  regler(r, 22, "Groesse %", 50, 200, e.groesse, v -> e.groesse = v);
+                  regler(r, 41, "Netherite bis", 100, 592, e.zielNetherite, v -> e.zielNetherite = v);
+                  regler(r, 60, "Diamant bis", 100, 528, e.zielDiamant, v -> e.zielDiamant = v);
+                  addRenderableWidget(Button.builder(Component.literal(richtungText()), knopf -> {
+                      e.hochkant = !e.hochkant;
+                      knopf.setMessage(Component.literal(richtungText()));
+                  }).bounds(r, 79, 150, 17).build());
+                  schalter(r, 98, "Haltbarkeit", e.zeigeHaltbarkeit, v -> e.zeigeHaltbarkeit = v == 1);
+                  schalter(r, 117, "Flaschen", e.zeigeFlaschen, v -> e.zeigeFlaschen = v == 1);
+                  schalter(r, 136, "Durchschnitt", e.zeigeDurchschnitt, v -> e.zeigeDurchschnitt = v == 1);
+                  schalter(r, 155, "BP", e.zeigeBP, v -> e.zeigeBP = v == 1);
                   addRenderableWidget(Button.builder(Component.literal("Zuruecksetzen"), knopf -> {
                       Einstellungen.aktuell = new Einstellungen();
                       rebuildWidgets();
-                  }).bounds(spalte(), zeile(), 150, 18).build());
-                  nummer++;
+                  }).bounds(r, 174, 74, 17).build());
                   addRenderableWidget(Button.builder(Component.literal("Fertig"), knopf -> onClose())
-                      .bounds(width / 2 - 75, zeile() + 2, 150, 18).build());
+                      .bounds(r + 76, 174, 74, 17).build());
               }
 
-              // Die Elemente werden der Reihe nach in zwei Spalten gesetzt
-              private int spalte() {
-                  return width / 2 - 154 + (nummer % 2) * 158;
+              private String autoText() {
+                  return "Haltbarkeit Auto-Farbe: " + (Einstellungen.aktuell.haltbarkeitAuto ? "AN" : "AUS");
               }
 
-              private int zeile() {
-                  return 20 + (nummer / 2) * 20;
+              private String richtungText() {
+                  return "Ausrichtung: " + (Einstellungen.aktuell.hochkant ? "Hochkant" : "Quer");
               }
 
-              private void regler(String name, int min, int max, int wert, IntConsumer setzen) {
+              private void regler(int x, int y, String name, int min, int max, int wert, IntConsumer setzen) {
                   double start = Math.max(0, Math.min(1, (wert - min) / (double) (max - min)));
-                  addRenderableWidget(new AbstractSliderButton(spalte(), zeile(), 150, 18, Component.literal(name + ": " + wert), start) {
+                  addRenderableWidget(new AbstractSliderButton(x, y, 150, 17, Component.literal(name + ": " + wert), start) {
                       private int zahl() {
                           return min + (int) Math.round(value * (max - min));
                       }
@@ -375,41 +445,172 @@ jobs:
                           setzen.accept(zahl());
                       }
                   });
-                  nummer++;
               }
 
-              private void farbwahl(String name, int erste, int wert, IntConsumer setzen) {
-                  int[] jetzt = {wert};
-                  String[] namen = Einstellungen.FARBNAMEN;
-                  addRenderableWidget(Button.builder(Component.literal(name + ": " + namen[wert]), knopf -> {
-                      jetzt[0] = jetzt[0] + 1 >= namen.length ? erste : jetzt[0] + 1;
-                      setzen.accept(jetzt[0]);
-                      knopf.setMessage(Component.literal(name + ": " + namen[jetzt[0]]));
-                  }).bounds(spalte(), zeile(), 150, 18).build());
-                  nummer++;
-              }
-
-              private void schalter(String name, boolean wert, IntConsumer setzen) {
+              private void schalter(int x, int y, String name, boolean wert, IntConsumer setzen) {
                   boolean[] an = {wert};
                   addRenderableWidget(Button.builder(Component.literal(name + ": " + (wert ? "AN" : "AUS")), knopf -> {
                       an[0] = !an[0];
                       setzen.accept(an[0] ? 1 : 0);
                       knopf.setMessage(Component.literal(name + ": " + (an[0] ? "AN" : "AUS")));
-                  }).bounds(spalte(), zeile(), 150, 18).build());
-                  nummer++;
+                  }).bounds(x, y, 150, 17).build());
+              }
+
+              // ---------- Farben ----------
+
+              private int aktuelleFarbe() {
+                  Einstellungen e = Einstellungen.aktuell;
+                  return switch (ziel) {
+                      case 0 -> e.colorHaltbarkeit;
+                      case 1 -> e.colorFlaschen;
+                      case 2 -> e.colorDurchschnitt;
+                      default -> e.colorBP;
+                  };
+              }
+
+              private void leseFarbe() {
+                  int c = aktuelleFarbe();
+                  float r = ((c >> 16) & 255) / 255f;
+                  float g = ((c >> 8) & 255) / 255f;
+                  float b = (c & 255) / 255f;
+                  float max = Math.max(r, Math.max(g, b));
+                  float d = max - Math.min(r, Math.min(g, b));
+                  float h = 0;
+                  if (d > 0) {
+                      if (max == r) h = (g - b) / d;
+                      else if (max == g) h = 2 + (b - r) / d;
+                      else h = 4 + (r - g) / d;
+                      h /= 6;
+                      if (h < 0) h += 1;
+                  }
+                  ton = h;
+                  saettigung = max == 0 ? 0 : d / max;
+                  helligkeit = max;
+              }
+
+              private static int hsv(float h, float s, float v) {
+                  float[] k = new float[3];
+                  int[] versatz = {5, 3, 1};
+                  for (int i = 0; i < 3; i++) {
+                      float x = (versatz[i] + h * 6) % 6;
+                      k[i] = v - v * s * Math.max(0, Math.min(1, Math.min(x, 4 - x)));
+                  }
+                  return 0xFF000000 | (Math.round(k[0] * 255) << 16) | (Math.round(k[1] * 255) << 8) | Math.round(k[2] * 255);
+              }
+
+              private void schreibeFarbe() {
+                  Einstellungen e = Einstellungen.aktuell;
+                  int c = hsv(ton, saettigung, helligkeit);
+                  switch (ziel) {
+                      case 0 -> {
+                          e.colorHaltbarkeit = c;
+                          e.haltbarkeitAuto = false;
+                      }
+                      case 1 -> e.colorFlaschen = c;
+                      case 2 -> e.colorDurchschnitt = c;
+                      default -> e.colorBP = c;
+                  }
+              }
+
+              private void waehle(double mx, double my) {
+                  double dx = mx - radX();
+                  double dy = my - radY();
+                  ton = (float) ((Math.atan2(dy, dx) / (Math.PI * 2) + 1) % 1);
+                  saettigung = (float) Math.min(1, Math.sqrt(dx * dx + dy * dy) / RADIUS);
+                  // Bei Schwarz waere die Wahl unsichtbar
+                  if (helligkeit < 0.2f) {
+                      helligkeit = 1;
+                  }
+                  schreibeFarbe();
+              }
+
+              // ---------- Maus ----------
+
+              @Override
+              public boolean mouseClicked(MouseButtonEvent event, boolean doppelt) {
+                  if (super.mouseClicked(event, doppelt)) return true;
+                  if (event.button() != 0) return false;
+                  double dx = event.x() - radX();
+                  double dy = event.y() - radY();
+                  if (dx * dx + dy * dy <= RADIUS * RADIUS) {
+                      amRad = true;
+                      waehle(event.x(), event.y());
+                      return true;
+                  }
+                  if (minecraft.level != null && MendingHelfer.getroffen(event.x(), event.y(), width, height)) {
+                      amHud = true;
+                      int[] p = MendingHelfer.position(width, height);
+                      griffX = event.x() - p[0];
+                      griffY = event.y() - p[1];
+                      return true;
+                  }
+                  return false;
               }
 
               @Override
+              public boolean mouseDragged(MouseButtonEvent event, double dx, double dy) {
+                  if (amRad) {
+                      waehle(event.x(), event.y());
+                      return true;
+                  }
+                  if (amHud) {
+                      Einstellungen e = Einstellungen.aktuell;
+                      int[] s = MendingHelfer.standard(width, height);
+                      e.verschiebenX = (int) Math.round(event.x() - griffX) - s[0];
+                      e.verschiebenY = (int) Math.round(event.y() - griffY) - s[1];
+                      // Auf den sichtbaren Bereich begrenzen
+                      int[] p = MendingHelfer.position(width, height);
+                      e.verschiebenX = p[0] - s[0];
+                      e.verschiebenY = p[1] - s[1];
+                      return true;
+                  }
+                  return super.mouseDragged(event, dx, dy);
+              }
+
+              @Override
+              public boolean mouseReleased(MouseButtonEvent event) {
+                  if (amRad) rebuildWidgets(); // Helligkeitsregler und Auto-Knopf aktualisieren
+                  amRad = false;
+                  amHud = false;
+                  return super.mouseReleased(event);
+              }
+
+              // ---------- Zeichnen ----------
+
+              @Override
               public void render(GuiGraphics graphics, int mausX, int mausY, float delta) {
+                  // Dunkle Tafel mit farbigem Rand hinter den Knoepfen
+                  graphics.fill(links() - 8, 4, links() + 324, 196, 0xC0101018);
+                  graphics.fill(links() - 8, 4, links() + 324, 6, 0xFF55FFFF);
                   super.render(graphics, mausX, mausY, delta);
-                  graphics.drawCenteredString(font, title, width / 2, 7, 0xFFFFFFFF);
-                  // Vorschau mit Beispiel-Ruestung
+                  graphics.drawCenteredString(font, "Mending-Helfer", width / 2, 10, 0xFF55FFFF);
+
+                  // Farbrad in 2x2-Pixeln
+                  for (int x = -RADIUS; x < RADIUS; x += 2) {
+                      for (int y = -RADIUS; y < RADIUS; y += 2) {
+                          double abstand = Math.sqrt((x + 1) * (x + 1) + (y + 1) * (y + 1));
+                          if (abstand > RADIUS) continue;
+                          float h = (float) ((Math.atan2(y + 1, x + 1) / (Math.PI * 2) + 1) % 1);
+                          graphics.fill(radX() + x, radY() + y, radX() + x + 2, radY() + y + 2,
+                              hsv(h, (float) (abstand / RADIUS), helligkeit));
+                      }
+                  }
+                  // Markierung der gewaehlten Farbe
+                  int mx = radX() + (int) Math.round(Math.cos(ton * Math.PI * 2) * saettigung * (RADIUS - 2));
+                  int my = radY() + (int) Math.round(Math.sin(ton * Math.PI * 2) * saettigung * (RADIUS - 2));
+                  graphics.fill(mx - 3, my - 3, mx + 3, my + 3, 0xFF000000);
+                  graphics.fill(mx - 2, my - 2, mx + 2, my + 2, aktuelleFarbe());
+                  // Farbfeld neben dem Rad
+                  graphics.fill(links() + 124, 90, links() + 144, 118, 0xFFFFFFFF);
+                  graphics.fill(links() + 125, 91, links() + 143, 117, aktuelleFarbe());
+
                   if (minecraft.level != null) {
                       ItemStack[] beispiel = {
                           new ItemStack(Items.NETHERITE_BOOTS), new ItemStack(Items.NETHERITE_LEGGINGS),
                           new ItemStack(Items.NETHERITE_CHESTPLATE), new ItemStack(Items.NETHERITE_HELMET)
                       };
                       MendingHelfer.anzeigen(graphics, font, beispiel, 64);
+                      graphics.drawCenteredString(font, "HUD mit der Maus ziehen", width / 2, 200, 0xFFAAAAAA);
                   }
               }
 
